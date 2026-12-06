@@ -55,7 +55,6 @@
         --line: #e0e0d9;
         --accent: #d9480f;
         --accent-ink: #ffffff;
-        --seg-bg: #ececea;
         --row-hit: #fdf1ea;
         --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
       }
@@ -68,7 +67,6 @@
           --line: #2b2f36;
           --accent: #ff7a45;
           --accent-ink: #1a120b;
-          --seg-bg: #262a30;
           --row-hit: #2c211a;
         }
       }
@@ -91,13 +89,6 @@
         padding: 14px;
         margin-bottom: 10px;
       }
-      /* segmented mode switch */
-      .seg { display: flex; background: var(--seg-bg); border-radius: 8px; padding: 3px; gap: 3px; margin-bottom: 12px; }
-      .seg button {
-        flex: 1; border: 0; border-radius: 6px; background: transparent; color: var(--muted);
-        font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; padding: 6px 4px;
-      }
-      .seg button[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.18); }
       .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
       .fields .full { grid-column: 1 / -1; }
       label { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
@@ -166,21 +157,16 @@
       <h1>感度コンバーター</h1>
 
       <section class="card" aria-label="コンバーター">
-        <div class="seg" role="group" aria-label="入力モード">
-          <button type="button" id="btnSens" aria-pressed="true">感度から変換</button>
-          <button type="button" id="btnCm" aria-pressed="false">cm/360から逆算</button>
-        </div>
-
         <div class="fields">
-          <div class="full" id="gameField">
+          <div class="full">
             <label for="game">変換元のゲーム</label>
             <select id="game"></select>
           </div>
-          <div id="sensField">
+          <div>
             <label for="sens" id="sensLabel">感度</label>
             <input type="number" id="sens" inputmode="decimal" step="any" min="0" value="1" />
           </div>
-          <div id="cmField" hidden>
+          <div>
             <label for="cmIn">cm/360</label>
             <input type="number" id="cmIn" inputmode="decimal" step="any" min="0" value="34.6" />
           </div>
@@ -353,7 +339,7 @@
         return v.toFixed(g.dec) + (g.kind === "pct" ? "%" : "");
       }
 
-      var mode = "sens"; // "sens" | "cm"
+      var lastEdited = "sens"; // "sens" | "cm" — 最後に編集した側を計算の基準にする
       var gameSel = document.getElementById("game");
       var sensIn = document.getElementById("sens");
       var cmIn = document.getElementById("cmIn");
@@ -364,11 +350,6 @@
       var edpiOut = document.getElementById("edpiOut");
       var edpiWrap = document.getElementById("edpiWrap");
       var rowsEl = document.getElementById("rows");
-      var btnSens = document.getElementById("btnSens");
-      var btnCm = document.getElementById("btnCm");
-      var gameField = document.getElementById("gameField");
-      var sensField = document.getElementById("sensField");
-      var cmField = document.getElementById("cmField");
 
       GAMES.forEach(function (g) {
         var o = document.createElement("option");
@@ -382,74 +363,62 @@
         return GAMES[0];
       }
 
+      // 感度と cm/360 は双方向連動。基準側（最後に編集した側）の値を保持し、他方を書き換える。
       function compute() {
         var dpi = parseFloat(dpiIn.value);
-        var cm = NaN, srcGame = currentGame(), srcSens = NaN;
-        if (mode === "sens") {
-          srcSens = parseFloat(sensIn.value);
-          if (dpi > 0 && srcSens > 0) cm = 914.4 / (dpi * degPerCount(srcGame, srcSens));
+        var g = currentGame();
+        var sens = parseFloat(sensIn.value);
+        var cm = parseFloat(cmIn.value);
+        var ok = false;
+        if (lastEdited === "sens") {
+          if (dpi > 0 && sens > 0) { cm = 914.4 / (dpi * degPerCount(g, sens)); cmIn.value = cm.toFixed(1); ok = true; }
         } else {
-          cm = parseFloat(cmIn.value);
+          if (dpi > 0 && cm > 0) {
+            sens = sensFromDeg(g, 914.4 / (dpi * cm));
+            sensIn.value = sens.toFixed(g.dec);
+            ok = sens > 0 && isFinite(sens);
+          }
         }
-        var ok = dpi > 0 && cm > 0 && isFinite(cm);
+        if (!(dpi > 0 && cm > 0 && isFinite(cm))) ok = false;
         cmOut.textContent = ok ? cm.toFixed(1) : "–";
         inOut.textContent = ok ? (cm / 2.54).toFixed(1) : "–";
-        if (mode === "sens" && ok && srcGame.kind === "lin") {
+        if (ok && g.kind === "lin") {
           edpiWrap.style.display = "";
-          edpiOut.textContent = Math.round(dpi * srcSens).toLocaleString("ja-JP");
+          edpiOut.textContent = Math.round(dpi * sens).toLocaleString("ja-JP");
         } else {
           edpiWrap.style.display = "none";
         }
         // table
         var html = "";
-        GAMES.forEach(function (g) {
-          var v = ok ? sensFromDeg(g, 914.4 / (dpi * cm)) : NaN;
-          var isSrc = mode === "sens" && g.id === srcGame.id;
-          html += '<tr data-id="' + g.id + '"' + (isSrc ? ' class="src"' : "") + '>' +
-            '<td class="gname">' + g.name + "</td>" +
-            '<td class="num">' + (ok ? fmt(g, v) : "–") + "</td>" +
-            "<td class=\"fov\">" + g.fov + "</td>" +
-            "<td class=\"yaw\">" + (g.yawLabel || g.yaw) + "</td></tr>";
+        GAMES.forEach(function (gg) {
+          var v = ok ? sensFromDeg(gg, 914.4 / (dpi * cm)) : NaN;
+          var isSrc = gg.id === g.id;
+          html += '<tr data-id="' + gg.id + '"' + (isSrc ? ' class="src"' : "") + '>' +
+            '<td class="gname">' + gg.name + "</td>" +
+            '<td class="num">' + (ok ? fmt(gg, v) : "–") + "</td>" +
+            "<td class=\"fov\">" + gg.fov + "</td>" +
+            "<td class=\"yaw\">" + (gg.yawLabel || gg.yaw) + "</td></tr>";
         });
         rowsEl.innerHTML = html;
       }
-
-      function syncMode() {
-        var isSens = mode === "sens";
-        btnSens.setAttribute("aria-pressed", isSens ? "true" : "false");
-        btnCm.setAttribute("aria-pressed", isSens ? "false" : "true");
-        gameField.style.display = isSens ? "" : "none";
-        sensField.style.display = isSens ? "" : "none";
-        cmField.hidden = isSens;
-        compute();
-      }
-      btnSens.addEventListener("click", function () { mode = "sens"; syncMode(); });
-      btnCm.addEventListener("click", function () {
-        if (mode !== "cm") {
-          var dpi = parseFloat(dpiIn.value), g = currentGame(), s = parseFloat(sensIn.value);
-          if (dpi > 0 && s > 0) cmIn.value = (914.4 / (dpi * degPerCount(g, s))).toFixed(1);
-        }
-        mode = "cm"; syncMode();
-      });
 
       function syncSensLabel() {
         var g = currentGame();
         sensLabel.textContent = g.kind === "mcbedrock" ? "感度（0〜100）" : g.min !== undefined ? "感度（" + g.min + "〜" + g.max + "）" : g.kind === "lin" ? "感度" : "感度（%）";
       }
       gameSel.addEventListener("change", function () { syncSensLabel(); compute(); });
-      [sensIn, cmIn, dpiIn].forEach(function (el) { el.addEventListener("input", compute); });
+      sensIn.addEventListener("input", function () { lastEdited = "sens"; compute(); });
+      cmIn.addEventListener("input", function () { lastEdited = "cm"; compute(); });
+      dpiIn.addEventListener("input", compute);
       document.querySelectorAll(".chip").forEach(function (c) {
         c.addEventListener("click", function () { dpiIn.value = c.getAttribute("data-dpi"); compute(); });
       });
       rowsEl.addEventListener("click", function (e) {
         var tr = e.target.closest("tr[data-id]");
         if (!tr) return;
-        var id = tr.getAttribute("data-id");
-        var dpi = parseFloat(dpiIn.value), cm;
-        if (mode === "cm") cm = parseFloat(cmIn.value);
-        else { var g0 = currentGame(), s0 = parseFloat(sensIn.value); if (dpi > 0 && s0 > 0) cm = 914.4 / (dpi * degPerCount(g0, s0)); }
-        gameSel.value = id;
-        mode = "sens";
+        var dpi = parseFloat(dpiIn.value);
+        var cm = parseFloat(cmIn.value);
+        gameSel.value = tr.getAttribute("data-id");
         var g = currentGame();
         if (dpi > 0 && cm > 0) {
           var sv = sensFromDeg(g, 914.4 / (dpi * cm));
@@ -457,16 +426,15 @@
           if (g.kind === "mcbedrock") sv = Math.max(1, Math.min(100, sv));
           if (g.min !== undefined) sv = Math.max(g.min, Math.min(g.max, sv));
           sensIn.value = sv.toFixed(g.dec);
+          lastEdited = "sens";
         }
-        syncSensLabel(); syncMode();
+        syncSensLabel(); compute();
       });
 
       syncSensLabel();
-      syncMode();
+      compute();
     </script>
-    <script data-goatcounter="https://pechisens.goatcounter.com/count"
-            async src="//gc.zgo.at/count.js"></script>
-  </body>
+  <script data-goatcounter="https://pechisens.goatcounter.com/count"
+        async src="//gc.zgo.at/count.js"></script>
+</body>
 </html>
-
-<!-- sens-converter-web: deployed via GitHub Pages integration -->
